@@ -1,6 +1,8 @@
 local player = game.Players.LocalPlayer
-local mouse = player:GetMouse()
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
 local RemoteCollectLog = ReplicatedStorage:WaitForChild("CollectLog")
 local RemoteSellPlank = ReplicatedStorage:WaitForChild("SellPlank")
 
@@ -15,29 +17,38 @@ local inventory = {
 }
 
 local ui = Instance.new("ScreenGui", player.PlayerGui)
-
-local function createButton(posX, text)
+local function createButton(posX, text) 
 	local btn = Instance.new("TextButton", ui)
 	btn.Size = UDim2.new(0,120,0,60)
 	btn.Position = UDim2.new(0,posX,1,-80)
 	btn.Text = text
+	btn.TextScaled = true
 	return btn
 end
 
-local buildButton = createButton(0, "Build")
-local rotateButton = createButton(130, "Rotate")
-local deleteButton = createButton(260, "Delete")
-local nextButton = createButton(390, "Next Part")
-local collectButton = createButton(520, "Collect Log")
-local sellButton = createButton(650, "Sell Planks")
-local autoBuildButton = createButton(780, "Auto Build")
+local buildButton = createButton(0,"Build")
+local rotateButton = createButton(130,"Rotate")
+local deleteButton = createButton(260,"Delete")
+local nextButton = createButton(390,"Next Part")
+local collectButton = createButton(520,"Collect Log")
+local sellButton = createButton(650,"Sell Planks")
+local autoBuildButton = createButton(780,"Auto Build")
 
 local moneyLabel = Instance.new("TextLabel", ui)
 moneyLabel.Size = UDim2.new(0,200,0,50)
 moneyLabel.Position = UDim2.new(1,-210,0,10)
-moneyLabel.Text = "Money: " .. player:WaitForChild("leaderstats"):WaitForChild("Money").Value
 moneyLabel.BackgroundTransparency = 1
 moneyLabel.TextScaled = true
+
+local function updateMoney()
+	local leaderstats = player:FindFirstChild("leaderstats")
+	if leaderstats then
+		local money = leaderstats:FindFirstChild("Money")
+		if money then
+			moneyLabel.Text = "Money: "..money.Value
+		end
+	end
+end
 
 local function createGhost()
 	if ghostPart then ghostPart:Destroy() end
@@ -49,29 +60,32 @@ local function createGhost()
 	ghostPart.Transparency = 0.6
 	ghostPart.CanCollide = false
 	ghostPart.Parent = workspace
-	ghostPart.Orientation = Vector3.new(0, rotationY, 0)
+	ghostPart.Orientation = Vector3.new(0,rotationY,0)
 end
 
 local function placePart(position)
-	local data = inventory[selectedIndex]
 	local leaderstats = player:FindFirstChild("leaderstats")
-	if leaderstats and leaderstats.Money.Value >= data.Cost then
+	if not leaderstats then return end
+	local money = leaderstats:FindFirstChild("Money")
+	if not money then return end
+	local data = inventory[selectedIndex]
+	if money.Value >= data.Cost then
 		local part = Instance.new("Part")
 		part.Size = data.Size
 		part.Color = data.Color
 		part.Anchored = true
 		part.Position = position
-		part.Orientation = Vector3.new(0, rotationY, 0)
+		part.Orientation = Vector3.new(0,rotationY,0)
 		part.Parent = workspace
-		leaderstats.Money.Value -= data.Cost
+		money.Value -= data.Cost
+		updateMoney()
 	end
 end
 
-local function deletePart()
-	local ray = workspace.CurrentCamera:ScreenPointToRay(mouse.X, mouse.Y)
+local function deletePartAtRay(ray)
 	local origin = ray.Origin
 	local direction = ray.Direction * 100
-	local result = workspace:Raycast(origin, direction)
+	local result = workspace:Raycast(origin,direction)
 	if result and result.Instance and result.Instance:IsA("Part") then
 		result.Instance:Destroy()
 	end
@@ -83,14 +97,23 @@ buildButton.MouseButton1Click:Connect(function()
 end)
 
 rotateButton.MouseButton1Click:Connect(function()
-	if placing and ghostPart then
+	if ghostPart then
 		rotationY = rotationY + 90
 		if rotationY >= 360 then rotationY = 0 end
-		ghostPart.Orientation = Vector3.new(0, rotationY, 0)
+		if ghostPart then ghostPart.Orientation = Vector3.new(0,rotationY,0) end
 	end
 end)
 
-deleteButton.MouseButton1Click:Connect(deletePart)
+deleteButton.MouseButton1Click:Connect(function()
+	if UserInputService.TouchEnabled then
+		UserInputService.InputBegan:Connect(function(input)
+			if input.UserInputType == Enum.UserInputType.Touch then
+				local ray = workspace.CurrentCamera:ScreenPointToRay(input.Position.X,input.Position.Y)
+				deletePartAtRay(ray)
+			end
+		end)
+	end
+end)
 
 nextButton.MouseButton1Click:Connect(function()
 	selectedIndex += 1
@@ -106,38 +129,50 @@ sellButton.MouseButton1Click:Connect(function()
 	RemoteSellPlank:FireServer()
 end)
 
--- Auto Build preset
+-- Auto Build preset relative to player
 local autoBuildPreset = {
 	{position = Vector3.new(0,1,0), rotation = 0, index = 1},
 	{position = Vector3.new(4,1,0), rotation = 0, index = 1},
-	{position = Vector3.new(8,1,0), rotation = 90, index = 2},
-	{position = Vector3.new(0,1,4), rotation = 0, index = 1},
+	{position = Vector3.new(0,1,4), rotation = 90, index = 2},
 }
 
 autoBuildButton.MouseButton1Click:Connect(function()
 	local leaderstats = player:FindFirstChild("leaderstats")
 	if not leaderstats then return end
-	for _, partData in pairs(autoBuildPreset) do
-		local data = inventory[partData.index]
-		if leaderstats.Money.Value >= data.Cost then
+	local money = leaderstats:FindFirstChild("Money")
+	if not money then return end
+	local spawnPos = player.Character and player.Character:FindFirstChild("HumanoidRootPart") and player.Character.HumanoidRootPart.Position or Vector3.new(0,1,0)
+	for _,v in pairs(autoBuildPreset) do
+		local data = inventory[v.index]
+		if money.Value >= data.Cost then
 			local part = Instance.new("Part")
 			part.Size = data.Size
 			part.Color = data.Color
 			part.Anchored = true
-			part.Position = partData.position
-			part.Orientation = Vector3.new(0, partData.rotation, 0)
+			part.Position = spawnPos + v.position
+			part.Orientation = Vector3.new(0,v.rotation,0)
 			part.Parent = workspace
-			leaderstats.Money.Value -= data.Cost
+			money.Value -= data.Cost
 		end
 	end
+	updateMoney()
 end)
 
-game:GetService("RunService").RenderStepped:Connect(function()
+RunService.RenderStepped:Connect(function()
 	if placing and ghostPart then
-		local ray = workspace.CurrentCamera:ScreenPointToRay(mouse.X, mouse.Y)
+		local ray
+		if UserInputService.TouchEnabled then
+			-- For mobile: use first touch if exists
+			if UserInputService:GetTouches()[1] then
+				local touch = UserInputService:GetTouches()[1]
+				ray = workspace.CurrentCamera:ScreenPointToRay(touch.Position.X,touch.Position.Y)
+			else return end
+		else
+			ray = workspace.CurrentCamera:ScreenPointToRay(mouse.X,mouse.Y)
+		end
 		local origin = ray.Origin
 		local direction = ray.Direction * 100
-		local result = workspace:Raycast(origin, direction)
+		local result = workspace:Raycast(origin,direction)
 		if result then
 			local pos = result.Position
 			ghostPart.Position = Vector3.new(
@@ -147,12 +182,24 @@ game:GetService("RunService").RenderStepped:Connect(function()
 			)
 		end
 	end
-	local leaderstats = player:FindFirstChild("leaderstats")
-	if leaderstats then
-		moneyLabel.Text = "Money: "..leaderstats.Money.Value
-	end
+	updateMoney()
 end)
 
-mouse.Button1Down:Connect(function()
-	if placing and ghostPart then placePart(ghostPart.Position) end
-end)
+if UserInputService.TouchEnabled then
+	UserInputService.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.Touch and placing and ghostPart then
+			local ray = workspace.CurrentCamera:ScreenPointToRay(input.Position.X,input.Position.Y)
+			local origin = ray.Origin
+			local direction = ray.Direction * 100
+			local result = workspace:Raycast(origin,direction)
+			if result then
+				local pos = result.Position
+				placePart(Vector3.new(
+					math.floor(pos.X/4+0.5)*4,
+					math.floor(pos.Y/1+0.5)*1,
+					math.floor(pos.Z/4+0.5)*4
+				))
+			end
+		end
+	end)
+end
